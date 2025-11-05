@@ -13,6 +13,16 @@ Naver Budget V2 (네이버 가계부 V2) is an LLM-based conversational expense 
 # Start all services via Docker Compose
 docker-compose up -d
 
+# View logs
+docker-compose logs -f           # All services
+docker-compose logs -f backend   # Specific service
+
+# Stop all services
+docker-compose down
+
+# Restart services
+docker-compose restart
+
 # Frontend development (React + Vite)
 cd frontend
 npm install
@@ -29,6 +39,15 @@ pip install -r requirements.txt
 uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
+### Service URLs (Docker Compose)
+- **Frontend**: http://localhost:3000
+- **Backend API**: http://localhost:4000
+- **NLP Service**: http://localhost:8000
+- **PostgreSQL**: localhost:5432
+- **Redis**: localhost:6379
+- **MinIO API**: http://localhost:9000
+- **MinIO Console**: http://localhost:9001
+
 ### Build & Testing
 ```bash
 # Frontend
@@ -36,11 +55,13 @@ cd frontend
 npm run build      # TypeScript check + Vite build
 npm run lint       # ESLint check
 npm test          # Run Vitest tests
+npm run test:ui   # Run Vitest with UI
+npm run preview   # Preview production build locally
 
 # Backend
 cd backend
 npm run build     # NestJS build
-npm run test:api  # Test API endpoints
+npm run test:api  # Test API endpoints via scripts
 
 # Full system
 docker-compose build
@@ -59,14 +80,19 @@ cd frontend && npm run build && npm start
 
 ### Frontend (React + TypeScript)
 - **State Management**: Hybrid Zustand stores in `/frontend/src/store/` with API-first approach and localStorage fallback
-- **API Integration**: 
+- **API Integration**:
   - `/frontend/src/services/apiClient.ts` - Axios client with auth interceptors and fallback handling
   - `/frontend/src/services/openai.ts` - Direct OpenAI GPT-4o-mini integration for chat processing
   - `/frontend/src/services/chatApi.ts` - Chat-specific API calls with WebSocket support
-  - `/frontend/src/services/chatOrchestrator.ts` - LLM intent-based routing system
+  - `/frontend/src/services/chatOrchestrator.ts` - LLM intent-based routing system (see `LLM_ORCHESTRATION_DESIGN.md`)
   - `/frontend/src/services/intentAnalysis.ts` - Conversation intent detection
+  - `/frontend/src/services/budgetService.ts` - Budget management API
+  - `/frontend/src/services/chatSummaryService.ts` - Chat summary generation
+  - `/frontend/src/services/authService.ts` - Authentication API calls
+  - `/frontend/src/services/expenseApi.ts` - Expense CRUD operations
 - **Key Pages**: Dashboard, Chat, Expenses, ExcelUpload, Reports, Settings, BudgetPlanning
 - **Component Structure**: Layout components wrap pages with sidebar navigation
+- **Utilities**: Helper functions in `/frontend/src/utils/`
 - **Styling**: Tailwind CSS with custom Naver design system colors
 
 ### Backend (NestJS)
@@ -76,16 +102,21 @@ cd frontend && npm run build && npm start
   - expense: CRUD operations with confidence scoring
   - excel: File upload processing with MinIO
   - category: Hierarchical categories (parent-child)
+  - user: User management and profile
   - health: Health check endpoint for Railway
 - **Database**: PostgreSQL with TypeORM entities in `/backend/src/entities/`
-- **Guards & Interceptors**: JWT auth guard, error handling, logging
+- **DTOs**: Request/response validation in `/backend/src/dto/` with class-validator
+- **Interceptors**: Located in `/backend/src/interceptors/` for error handling and logging
+- **Configuration**: Environment-based config in `/backend/src/config/`
 - **Scripts**: API testing scripts in `/backend/src/scripts/`
+- **Seeds**: Database seeding utilities in `/backend/src/seeds/`
 
 ### NLP Service (Python FastAPI)
-- **Main Entry**: `/nlp-service/main.py`
+- **Main Entry**: `/nlp-service/main.py` (single-file application)
 - **OpenAI Integration**: GPT-4o-mini for cost-efficient natural language processing
 - **Redis Caching**: Results cached to optimize API calls
 - **Excel Processing**: Automatic column mapping and data extraction
+- **Dependencies**: Listed in `/nlp-service/requirements.txt`
 
 ### Database Schema
 - **users**: User accounts with JWT auth (UUID primary keys)
@@ -105,6 +136,12 @@ The frontend directly communicates with OpenAI API for chat processing (`/fronte
 - Intent analysis for routing to appropriate handlers (expense, budget, report)
 - Comprehensive system prompts with Korean language support
 
+**LLM Orchestration**: The system uses an intent-based routing architecture documented in `LLM_ORCHESTRATION_DESIGN.md`. The orchestrator analyzes user intent and routes to specialized handlers:
+- Expense/Income recording
+- Budget management
+- Goal setting (planned)
+- Analytics and insights (planned)
+
 ### Hybrid Storage Architecture
 - **API-first approach**: Attempts server communication first
 - **localStorage fallback**: Full functionality when offline or server unavailable
@@ -112,7 +149,7 @@ The frontend directly communicates with OpenAI API for chat processing (`/fronte
 - **Store implementation**: See `/frontend/src/store/expenseStore.ts`
 
 ### Authentication Flow
-- JWT tokens stored in localStorage with 30-day expiration
+- JWT tokens stored in localStorage (default 24h expiration, configurable via JWT_EXPIRES_IN)
 - Auth interceptor in apiClient automatically attaches tokens
 - Protected routes check auth state via `useAuth` hook
 - Refresh mechanism for expired tokens
@@ -129,23 +166,35 @@ The frontend directly communicates with OpenAI API for chat processing (`/fronte
 - Interactive validation via chat interface with confidence scores
 
 ## Environment Variables Required
+
+### Backend (.env)
 - `OPENAI_API_KEY`: For GPT-4o-mini API access
 - `DATABASE_URL`: PostgreSQL connection string
+- `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`: Database credentials
 - `JWT_SECRET`: Token signing secret
-- `JWT_EXPIRES_IN`: Token expiration (default: 30d)
+- `JWT_EXPIRES_IN`: Token expiration (default: 24h)
 - `REDIS_URL`: Redis connection for caching
-- `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`: File storage
+- `MINIO_ENDPOINT`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`: File storage (MinIO)
+- `NLP_SERVICE_URL`: URL to NLP service (default: http://localhost:8000)
 - `FRONTEND_URL`: For CORS configuration
 - `NODE_ENV`: development | production
+- `PORT`: Backend port (default: 4000)
+
+### Frontend (Vite)
+- `VITE_OPENAI_API_KEY`: OpenAI API key for frontend direct integration
+- `REACT_APP_API_URL`: Backend API URL (default: http://localhost:4000)
+- `REACT_APP_WS_URL`: WebSocket URL (default: ws://localhost:4000)
+
+See `.env.example` for complete configuration template.
 
 ## Common Development Tasks
 
 ### Adding New API Endpoints
 1. Create DTO in `/backend/src/dto/` with class-validator decorators
-2. Add controller method with appropriate decorators (@Get, @Post, etc.)
+2. Add controller method in appropriate module with decorators (@Get, @Post, etc.)
 3. Implement service logic with TypeORM repository
 4. Update frontend API service in `/frontend/src/services/`
-5. Add TypeScript types in `/frontend/src/types/`
+5. Add utility functions or types in `/frontend/src/utils/` if needed
 
 ### Modifying Chat Processing
 1. Update system prompt in `/frontend/src/services/openai.ts`
@@ -155,9 +204,10 @@ The frontend directly communicates with OpenAI API for chat processing (`/fronte
 5. Verify confidence scoring accuracy
 
 ### Database Migrations
-- Entities auto-sync in development mode
+- Entities auto-sync in development mode (synchronize: true)
 - For production: Generate migrations via TypeORM CLI
-- Seeding scripts available in `/backend/src/scripts/`
+- Initial schema in `/database/init.sql`
+- Seeding utilities available in `/backend/src/seeds/`
 
 ### Working with Hybrid Storage
 1. Check `/frontend/src/store/expenseStore.ts` for implementation
@@ -166,12 +216,13 @@ The frontend directly communicates with OpenAI API for chat processing (`/fronte
 4. Test offline mode by stopping backend service
 
 ## Railway Deployment Notes
-- Backend runs on Railway with Nixpacks builder
-- Frontend built as static files, served via CDN
+- Backend runs on Railway with Nixpacks builder (see `nixpacks.toml`)
+- Frontend built as static files and served using `serve` package
 - Health check endpoint: `/api/health` (required for Railway)
-- Auto-restart policy with 3 retries on failure
+- Auto-restart policy with 3 retries on failure (see `railway.json`)
 - Connection pooling optimized for Railway limits (10 connections in production)
 - Environment variables managed through Railway dashboard
+- Frontend production port controlled by PORT env variable (default: 3000)
 
 ## Testing Strategy
 - **API Testing**: Scripts in `/backend/src/scripts/test-*.ts`
